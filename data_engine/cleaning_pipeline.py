@@ -1,4 +1,6 @@
-
+from data_engine.cleaning_intelligence import (
+    generate_cleaning_strategy_report
+)
 import pandas as pd
 
 from data_engine.cleaning_history import CleaningHistory
@@ -152,3 +154,89 @@ class DataCleaningPipeline:
             "restored_data": self.get_current_data(),
             "version_metadata": metadata
         }
+    def get_cleaning_strategy_report(self) -> dict:
+        """
+        Generate prioritized cleaning recommendations
+        with intelligently selected cleaning strategies.
+        """
+
+        return generate_cleaning_strategy_report(
+            self._current_df
+        )
+    def preview_recommended_cleaning(
+    self,
+    recommendation: dict
+    ) -> dict:
+        """
+        Preview a cleaning operation selected by the
+        intelligent cleaning strategy system.
+        """
+
+        if not isinstance(recommendation, dict):
+            raise TypeError("Recommendation must be a dictionary.")
+
+        if recommendation.get("status") != "ready_for_preview":
+            raise ValueError(
+            "This recommendation is not ready for preview. "
+            "Manual review may be required."
+        )
+
+        action = recommendation.get("action")
+        parameters = recommendation.get("parameters")
+
+        if not action:
+            raise ValueError(
+            "No supported cleaning action was selected."
+        )
+
+        if not isinstance(parameters, dict):
+            raise ValueError(
+            "Recommendation parameters must be a dictionary."
+        )
+
+        return self.preview_cleaning(
+            action=action,
+            **parameters
+    )
+
+    def apply_recommended_cleaning(
+    self,
+    recommendation: dict,
+    *,
+    approved: bool
+    ) -> dict:
+        """
+        Apply an intelligently recommended cleaning operation
+        only after explicit user approval.
+        """
+        if not isinstance(recommendation, dict):
+            raise TypeError("Recommendation must be a dictionary.")
+
+        if recommendation.get("status") != "ready_for_preview":
+            raise ValueError(
+                "This recommendation is not ready for execution."
+            )
+
+        if not approved:
+            raise ValueError(
+            "Cleaning operation requires user approval."
+        )
+
+        action = recommendation.get("action")
+        parameters = recommendation.get("parameters")
+
+        if not action:
+            raise ValueError(
+            "No supported cleaning action was selected."
+        )
+
+        if not isinstance(parameters, dict):
+            raise ValueError(
+            "Recommendation parameters must be a dictionary."
+        )
+
+        return self.apply_cleaning(
+            action=action,
+            approved=approved,
+            **parameters
+    )
