@@ -48,3 +48,28 @@ def test_numerical_summary():
     assert sales_summary["min"] == 100
     assert sales_summary["max"] == 400
     assert sales_summary["count"] == 4
+
+
+def test_profile_preserves_duplicate_column_information():
+
+    df = pd.DataFrame(
+        [
+            [100, 200],
+            [None, 300],
+            [300, None]
+        ],
+        columns=["Sales", "Sales"]
+    )
+
+    profile = generate_profile(df)
+
+    assert profile["column_names"] == ["Sales", "Sales"]
+
+    assert profile["data_types"]["Sales (column 1)"] == "float64"
+    assert profile["data_types"]["Sales (column 2)"] == "float64"
+
+    assert profile["missing_values"]["Sales (column 1)"] == 1
+    assert profile["missing_values"]["Sales (column 2)"] == 1
+
+    assert "Sales (column 1)" in profile["numerical_summary"]
+    assert "Sales (column 2)" in profile["numerical_summary"]
