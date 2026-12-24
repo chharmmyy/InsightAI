@@ -324,3 +324,154 @@ def test_history_and_version_metadata_are_linked(pipeline):
     )
 
     assert version_metadata["history_entry_id"] == history_id
+
+
+def test_apply_recommended_cleaning_batch():
+    import pandas as pd
+    from data_engine.cleaning_pipeline import DataCleaningPipeline
+
+    df = pd.DataFrame({
+        "Sales": [10.0, None, 30.0],
+        "Quantity": [1, 2, 3]
+    })
+
+    pipeline = DataCleaningPipeline(df)
+
+    recommendations = [
+        {
+            "status": "ready_for_preview",
+            "action": "handle_missing_values",
+            "parameters": {
+                "column": "Sales",
+                "strategy": "fill_mean"
+            }
+        },
+        {
+            "status": "ready_for_preview",
+            "action": "handle_missing_values",
+            "parameters": {
+                "column": "Sales",
+                "strategy": "fill_median"
+            }
+        }
+    ]
+
+    result = pipeline.apply_recommended_cleaning_batch(
+        recommendations,
+        approved=True
+    )
+
+    assert result["summary"]["operations_applied"] == 2
+    assert len(result["steps"]) == 2
+    assert len(pipeline.get_cleaning_history()) == 2
+    assert len(pipeline.get_versions()) == 3
+
+    assert result["cleaned_data"]["Sales"].isna().sum() == 0
+
+
+def test_batch_cleaning_rejects_unapproved_execution():
+    import pandas as pd
+    import pytest
+    from data_engine.cleaning_pipeline import DataCleaningPipeline
+
+    pipeline = DataCleaningPipeline(
+        pd.DataFrame({"Sales": [10.0, None, 30.0]})
+    )
+
+    recommendations = [
+        {
+            "status": "ready_for_preview",
+            "action": "handle_missing_values",
+            "parameters": {
+                "column": "Sales",
+                "strategy": "fill_mean"
+            }
+        }
+    ]
+
+    with pytest.raises(ValueError):
+        pipeline.apply_recommended_cleaning_batch(
+            recommendations,
+            approved=False
+        )
+
+    assert pipeline.get_cleaning_history() == []
+    assert len(pipeline.get_versions()) == 1
+
+
+def test_batch_cleaning_skips_manual_review():
+    import pandas as pd
+    from data_engine.cleaning_pipeline import DataCleaningPipeline
+
+    pipeline = DataCleaningPipeline(
+        pd.DataFrame({"Sales": [10.0, None, 30.0]})
+    )
+
+    recommendations = [
+        {
+            "status": "manual_review",
+            "reason": "Requires human decision"
+        },
+        {
+            "status": "ready_for_preview",
+            "action": "handle_missing_values",
+            "parameters": {
+                "column": "Sales",
+                "strategy": "fill_mean"
+            }
+        }
+    ]
+
+    result = pipeline.apply_recommended_cleaning_batch(
+        recommendations,
+        approved=True
+    )
+
+    assert result["summary"]["operations_applied"] == 1
+    assert result["summary"]["operations_requiring_manual_review"] == 1
+    assert len(result["manual_review"]) == 1
+    assert len(pipeline.get_cleaning_history()) == 1
+
+
+def test_batch_cleaning_rolls_back_if_a_later_operation_fails():
+    import pandas as pd
+    import pytest
+    from pandas.testing import assert_frame_equal
+    from data_engine.cleaning_pipeline import DataCleaningPipeline
+
+    df = pd.DataFrame({
+        "Sales": [10.0, None, 30.0],
+        "Quantity": [1, 2, 3]
+    })
+
+    pipeline = DataCleaningPipeline(df)
+
+    original_data = pipeline.get_current_data()
+    original_history_count = len(pipeline.get_cleaning_history())
+    original_version_count = len(pipeline.get_versions())
+
+    recommendations = [
+        {
+            "status": "ready_for_preview",
+            "action": "handle_missing_values",
+            "parameters": {
+                "column": "Sales",
+                "strategy": "fill_mean"
+            }
+        },
+        {
+            "status": "ready_for_preview",
+            "action": "invalid_action",
+            "parameters": {}
+        }
+    ]
+
+    with pytest.raises((ValueError, KeyError)):
+        pipeline.apply_recommended_cleaning_batch(
+            recommendations,
+            approved=True
+        )
+
+    assert_frame_equal(pipeline.get_current_data(), original_data)
+    assert len(pipeline.get_cleaning_history()) == original_history_count
+    assert len(pipeline.get_versions()) == original_version_count

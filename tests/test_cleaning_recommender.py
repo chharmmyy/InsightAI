@@ -167,3 +167,152 @@ def test_reject_duplicate_column_names():
         match="duplicate column names"
     ):
         generate_cleaning_recommendations(df)
+
+
+import pandas as pd
+import pytest
+
+from data_engine.cleaning_pipeline import DataCleaningPipeline
+
+
+def test_get_cleaning_strategy_report():
+    df = pd.DataFrame({
+        "Sales": [10, 20, None, 40, 50]
+    })
+
+    pipeline = DataCleaningPipeline(df)
+
+    report = pipeline.get_cleaning_strategy_report()
+
+    assert report["total_recommendations"] > 0
+    assert "recommendations" in report
+    assert "ready_for_preview" in report
+    assert "manual_review_required" in report
+
+
+def test_preview_recommended_cleaning():
+    df = pd.DataFrame({
+        "Sales": [10, 20, None, 40, 50]
+    })
+
+    pipeline = DataCleaningPipeline(df)
+
+    recommendation = {
+        "action": "handle_missing_values",
+        "parameters": {
+            "column": "Sales",
+            "strategy": "fill_median"
+        },
+        "status": "ready_for_preview"
+    }
+
+    preview = pipeline.preview_recommended_cleaning(
+        recommendation
+    )
+
+    assert preview["preview_data"]["Sales"].isna().sum() == 0
+    assert pipeline.get_current_data()["Sales"].isna().sum() == 1
+
+
+def test_apply_recommended_cleaning():
+    df = pd.DataFrame({
+        "Sales": [10, 20, None, 40, 50]
+    })
+
+    pipeline = DataCleaningPipeline(df)
+
+    recommendation = {
+        "action": "handle_missing_values",
+        "parameters": {
+            "column": "Sales",
+            "strategy": "fill_median"
+        },
+        "status": "ready_for_preview"
+    }
+
+    result = pipeline.apply_recommended_cleaning(
+        recommendation,
+        approved=True
+    )
+
+    assert result["cleaned_data"]["Sales"].isna().sum() == 0
+    assert len(pipeline.get_cleaning_history()) == 1
+    assert len(pipeline.get_versions()) == 2
+
+
+def test_reject_unapproved_recommended_cleaning():
+    df = pd.DataFrame({
+        "Sales": [10, None, 30]
+    })
+
+    pipeline = DataCleaningPipeline(df)
+
+    recommendation = {
+        "action": "handle_missing_values",
+        "parameters": {
+            "column": "Sales",
+            "strategy": "fill_median"
+        },
+        "status": "ready_for_preview"
+    }
+
+    with pytest.raises(ValueError):
+        pipeline.apply_recommended_cleaning(
+            recommendation,
+            approved=False
+        )
+
+    assert pipeline.get_current_data()["Sales"].isna().sum() == 1
+    assert len(pipeline.get_cleaning_history()) == 0
+    assert len(pipeline.get_versions()) == 1
+
+
+def test_reject_manual_review_recommendation():
+    df = pd.DataFrame({
+        "Sales": [10, 20, 1000]
+    })
+
+    pipeline = DataCleaningPipeline(df)
+
+    recommendation = {
+        "action": None,
+        "parameters": {},
+        "status": "manual_review"
+    }
+
+    with pytest.raises(ValueError):
+        pipeline.preview_recommended_cleaning(
+            recommendation
+        )
+
+    with pytest.raises(ValueError):
+        pipeline.apply_recommended_cleaning(
+            recommendation,
+            approved=True
+        )
+
+
+def test_original_dataframe_remains_unchanged_after_execution():
+    df = pd.DataFrame({
+        "Sales": [10, 20, None, 40]
+    })
+
+    original = df.copy(deep=True)
+
+    pipeline = DataCleaningPipeline(df)
+
+    recommendation = {
+        "action": "handle_missing_values",
+        "parameters": {
+            "column": "Sales",
+            "strategy": "fill_median"
+        },
+        "status": "ready_for_preview"
+    }
+
+    pipeline.apply_recommended_cleaning(
+        recommendation,
+        approved=True
+    )
+
+    pd.testing.assert_frame_equal(df, original)
