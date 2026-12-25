@@ -1,5 +1,14 @@
+
 pandas==3.1.2
 numpy==2.5.5
 openpyxl==3.1.5
 pytest==9.2.0
 scipy==1.18.1
+
+# AI provider SDKs
+google-genai==3.12.0
+groq==1.7.0
+openrouter==1.3.355
+
+# Environment configuration
+python-dotenv==1.2.4
