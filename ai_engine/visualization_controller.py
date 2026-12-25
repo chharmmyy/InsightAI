@@ -3,14 +3,21 @@ import pandas as pd
 
 from ai_engine.visualization_validator import VisualizationPlanValidator
 from data_engine.visualizer import DataVisualizer
+from data_engine.visualization_preparer import VisualizationDataPreparer
 
 
 class VisualizationController:
     """
-    Coordinates visualization plan validation and chart execution.
+    Coordinates visualization plan validation,
+    data preparation, and chart execution.
     """
 
-    def __init__(self, validator=None, visualizer=None):
+    def __init__(
+        self,
+        validator=None,
+        visualizer=None,
+        preparer=None
+    ):
         self.validator = (
             validator
             if validator is not None
@@ -21,6 +28,12 @@ class VisualizationController:
             visualizer
             if visualizer is not None
             else DataVisualizer()
+        )
+
+        self.preparer = (
+            preparer
+            if preparer is not None
+            else VisualizationDataPreparer()
         )
 
         self.chart_methods = {
@@ -34,28 +47,43 @@ class VisualizationController:
 
     def execute(self, plan: dict, df: pd.DataFrame):
         """
-        Validate a visualization plan and create the requested chart.
+        Validate the visualization plan, prepare the data,
+        and create the requested chart.
         """
 
         if not isinstance(df, pd.DataFrame):
-            raise TypeError("Input must be a Pandas DataFrame.")
+            raise TypeError(
+                "Input must be a Pandas DataFrame."
+            )
 
         if not isinstance(plan, dict):
-            raise TypeError("Visualization plan must be a dictionary.")
+            raise TypeError(
+                "Visualization plan must be a dictionary."
+            )
 
-        # Validate the plan before executing anything.
+        # Step 1: Validate the visualization plan.
         validated_plan = self.validator.validate(plan, df)
 
         chart_type = validated_plan["chart_type"]
         parameters = validated_plan["parameters"]
 
-        # Ensure the requested chart has a supported execution method.
+        # Step 2: Check whether the chart type is supported.
         if chart_type not in self.chart_methods:
             raise ValueError(
                 f"Unsupported chart type: {chart_type}"
             )
 
-        # Execute the corresponding visualization method.
+        # Step 3: Prepare the data for visualization.
+        prepared_df = self.preparer.prepare(
+            df,
+            chart_type,
+            parameters
+        )
+
+        # Step 4: Execute the appropriate chart method.
         chart_method = self.chart_methods[chart_type]
 
-        return chart_method(df, **parameters)
+        return chart_method(
+            prepared_df,
+            **parameters
+        )
