@@ -1,15 +1,15 @@
 
 import pytest
 
-from providers import provider_manager
+import providers.provider_manager as provider_manager
 
 
-class RateLimitError(Exception):
+class FakeRateLimitError(Exception):
     status_code = 429
 
 
-class ServerError(Exception):
-    status_code = 503
+class FakeServerError(Exception):
+    status_code = 500
 
 
 def test_groq_success_does_not_call_gemini(monkeypatch):
@@ -23,14 +23,10 @@ def test_groq_success_does_not_call_gemini(monkeypatch):
 
     class FakeGemini:
         def __init__(self, key_number):
-            pytest.fail("Gemini should not be called")
+            raise AssertionError("Gemini should not be called")
 
-    monkeypatch.setattr(
-        provider_manager, "GroqProvider", FakeGroq
-    )
-    monkeypatch.setattr(
-        provider_manager, "GeminiProvider", FakeGemini
-    )
+    monkeypatch.setattr(provider_manager, "GroqProvider", FakeGroq)
+    monkeypatch.setattr(provider_manager, "GeminiProvider", FakeGemini)
 
     manager = provider_manager.ProviderManager()
 
@@ -38,16 +34,18 @@ def test_groq_success_does_not_call_gemini(monkeypatch):
 
     assert response == "Groq response"
     assert manager.last_request_info["provider"] == "Groq"
+    assert manager.last_request_info["key_number"] == 1
+    assert len(manager.last_request_info["attempts"]) == 0
 
 
-def test_gemini_fallback_when_groq_is_rate_limited(monkeypatch):
+def test_gemini_fallback_when_both_groq_accounts_are_rate_limited(monkeypatch):
 
     class FakeGroq:
         def __init__(self, key_number):
-            pass
+            self.key_number = key_number
 
         def generate_text(self, prompt):
-            raise RateLimitError("Rate limit reached")
+            raise FakeRateLimitError("Rate limit reached")
 
     class FakeGemini:
         def __init__(self, key_number):
@@ -56,12 +54,8 @@ def test_gemini_fallback_when_groq_is_rate_limited(monkeypatch):
         def generate_text(self, prompt):
             return "Gemini response"
 
-    monkeypatch.setattr(
-        provider_manager, "GroqProvider", FakeGroq
-    )
-    monkeypatch.setattr(
-        provider_manager, "GeminiProvider", FakeGemini
-    )
+    monkeypatch.setattr(provider_manager, "GroqProvider", FakeGroq)
+    monkeypatch.setattr(provider_manager, "GeminiProvider", FakeGemini)
 
     manager = provider_manager.ProviderManager()
 
@@ -70,17 +64,23 @@ def test_gemini_fallback_when_groq_is_rate_limited(monkeypatch):
     assert response == "Gemini response"
     assert manager.last_request_info["provider"] == "Gemini"
     assert manager.last_request_info["key_number"] == 1
-    assert len(manager.last_request_info["attempts"]) == 1
+    assert len(manager.last_request_info["attempts"]) == 2
+
+    assert manager.last_request_info["attempts"][0]["provider"] == "Groq"
+    assert manager.last_request_info["attempts"][0]["key_number"] == 1
+
+    assert manager.last_request_info["attempts"][1]["provider"] == "Groq"
+    assert manager.last_request_info["attempts"][1]["key_number"] == 2
 
 
 def test_second_gemini_key_is_used_when_first_fails(monkeypatch):
 
     class FakeGroq:
         def __init__(self, key_number):
-            pass
+            self.key_number = key_number
 
         def generate_text(self, prompt):
-            raise RateLimitError("Rate limit reached")
+            raise FakeRateLimitError("Rate limit reached")
 
     class FakeGemini:
         def __init__(self, key_number):
@@ -88,16 +88,12 @@ def test_second_gemini_key_is_used_when_first_fails(monkeypatch):
 
         def generate_text(self, prompt):
             if self.key_number == 1:
-                raise ServerError("Server unavailable")
+                raise FakeServerError("Server unavailable")
 
             return "Gemini Key 2 response"
 
-    monkeypatch.setattr(
-        provider_manager, "GroqProvider", FakeGroq
-    )
-    monkeypatch.setattr(
-        provider_manager, "GeminiProvider", FakeGemini
-    )
+    monkeypatch.setattr(provider_manager, "GroqProvider", FakeGroq)
+    monkeypatch.setattr(provider_manager, "GeminiProvider", FakeGemini)
 
     manager = provider_manager.ProviderManager()
 
@@ -106,7 +102,7 @@ def test_second_gemini_key_is_used_when_first_fails(monkeypatch):
     assert response == "Gemini Key 2 response"
     assert manager.last_request_info["provider"] == "Gemini"
     assert manager.last_request_info["key_number"] == 2
-    assert len(manager.last_request_info["attempts"]) == 2
+    assert len(manager.last_request_info["attempts"]) == 3
 
 
 def test_unknown_error_does_not_trigger_fallback(monkeypatch):
@@ -120,14 +116,10 @@ def test_unknown_error_does_not_trigger_fallback(monkeypatch):
 
     class FakeGemini:
         def __init__(self, key_number):
-            pytest.fail("Gemini should not be called")
+            raise AssertionError("Fallback should not happen")
 
-    monkeypatch.setattr(
-        provider_manager, "GroqProvider", FakeGroq
-    )
-    monkeypatch.setattr(
-        provider_manager, "GeminiProvider", FakeGemini
-    )
+    monkeypatch.setattr(provider_manager, "GroqProvider", FakeGroq)
+    monkeypatch.setattr(provider_manager, "GeminiProvider", FakeGemini)
 
     manager = provider_manager.ProviderManager()
 
@@ -135,3 +127,5 @@ def test_unknown_error_does_not_trigger_fallback(monkeypatch):
         manager.generate_text("Test prompt")
 
     assert manager.last_request_info["success"] is False
+    assert manager.last_request_info["error"] == "other"
+    assert len(manager.last_request_info["attempts"]) == 1
