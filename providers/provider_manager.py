@@ -20,13 +20,8 @@ class ProviderManager:
         self.last_request_info = {}
 
     @staticmethod
-    
-    @staticmethod
     def _classify_error(error):
-        """
-        Classify provider errors using HTTP status codes,
-        SDK exception names, and chained exceptions.
-        """
+        """Classify provider errors using status codes and exception names."""
 
         current_error = error
         visited = set()
@@ -36,7 +31,6 @@ class ProviderManager:
 
             error_name = type(current_error).__name__.lower()
 
-            # Extract status information from different SDKs.
             status_codes = [
                 getattr(current_error, "status_code", None),
                 getattr(current_error, "code", None),
@@ -49,7 +43,7 @@ class ProviderManager:
                     getattr(response, "status_code", None)
                 )
 
-            # Authentication and permission errors
+            # Authentication errors
             if any(code in (401, 403) for code in status_codes):
                 return "authentication"
 
@@ -62,7 +56,7 @@ class ProviderManager:
             )):
                 return "authentication"
 
-            # Rate-limit and quota errors
+            # Rate-limit errors
             if any(code == 429 for code in status_codes):
                 return "rate_limit"
 
@@ -106,15 +100,12 @@ class ProviderManager:
             )):
                 return "network"
 
-            # Inspect the underlying exception if this error was wrapped.
             current_error = (
                 current_error.__cause__
                 or current_error.__context__
             )
 
-        # Unknown errors are treated as non-retryable.
         return "other"
-
 
     def generate_text(self, prompt: str) -> str:
         """Generate text using the configured provider fallback order."""
@@ -136,6 +127,7 @@ class ProviderManager:
 
             try:
                 provider = provider_class(key_number=key_number)
+
                 response = provider.generate_text(prompt)
 
                 latency = round(
@@ -145,6 +137,7 @@ class ProviderManager:
                 self.last_request_info = {
                     "success": True,
                     "provider": provider_name,
+                    "model": getattr(provider, "model", None),
                     "key_number": key_number,
                     "latency_seconds": latency,
                     "attempts": attempts,
