@@ -20,39 +20,101 @@ class ProviderManager:
         self.last_request_info = {}
 
     @staticmethod
+    
+    @staticmethod
     def _classify_error(error):
-        """Classify provider errors without exposing credentials."""
+        """
+        Classify provider errors using HTTP status codes,
+        SDK exception names, and chained exceptions.
+        """
 
-        status_code = getattr(error, "status_code", None)
-        error_name = type(error).__name__.lower()
+        current_error = error
+        visited = set()
 
-        if status_code in (401, 403) or any(
-            word in error_name
-            for word in ("authentication", "permission")
-        ):
-            return "authentication"
+        while current_error is not None and id(current_error) not in visited:
+            visited.add(id(current_error))
 
-        if status_code == 429 or any(
-            word in error_name
-            for word in ("ratelimit", "resourceexhausted")
-        ):
-            return "rate_limit"
+            error_name = type(current_error).__name__.lower()
 
-        if any(
-            word in error_name
-            for word in ("connection", "timeout")
-        ):
-            return "network"
+            # Extract status information from different SDKs.
+            status_codes = [
+                getattr(current_error, "status_code", None),
+                getattr(current_error, "code", None),
+            ]
 
-        if (
-            isinstance(status_code, int) and status_code >= 500
-        ) or any(
-            word in error_name
-            for word in ("servererror", "internalserver")
-        ):
-            return "server"
+            response = getattr(current_error, "response", None)
 
+            if response is not None:
+                status_codes.append(
+                    getattr(response, "status_code", None)
+                )
+
+            # Authentication and permission errors
+            if any(code in (401, 403) for code in status_codes):
+                return "authentication"
+
+            if any(word in error_name for word in (
+                "authentication",
+                "unauthorized",
+                "unauthenticated",
+                "permissiondenied",
+                "forbidden",
+            )):
+                return "authentication"
+
+            # Rate-limit and quota errors
+            if any(code == 429 for code in status_codes):
+                return "rate_limit"
+
+            if any(word in error_name for word in (
+                "ratelimit",
+                "toomanyrequests",
+                "resourceexhausted",
+                "quotaexceeded",
+            )):
+                return "rate_limit"
+
+            # Server errors
+            if any(
+                isinstance(code, int) and code >= 500
+                for code in status_codes
+            ):
+                return "server"
+
+            if any(word in error_name for word in (
+                "servererror",
+                "internalserver",
+                "serviceunavailable",
+                "badgateway",
+            )):
+                return "server"
+
+            # Network and timeout errors
+            if isinstance(current_error, (ConnectionError, TimeoutError)):
+                return "network"
+
+            if any(word in error_name for word in (
+                "connection",
+                "timeout",
+                "network",
+                "transport",
+                "protocol",
+                "connecterror",
+                "readerror",
+                "writeerror",
+                "pooltimeout",
+            )):
+                return "network"
+
+            # Inspect the underlying exception if this error was wrapped.
+            current_error = (
+                current_error.__cause__
+                or current_error.__context__
+            )
+
+        # Unknown errors are treated as non-retryable.
         return "other"
+
 
     def generate_text(self, prompt: str) -> str:
         """Generate text using the configured provider fallback order."""
