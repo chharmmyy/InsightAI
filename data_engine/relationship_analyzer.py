@@ -1,8 +1,11 @@
 
 """Relationship analysis utilities for numerical and categorical data."""
-from scipy.stats import chi2_contingency
+
+from itertools import combinations
+
 import numpy as np
 import pandas as pd
+from scipy.stats import chi2_contingency
 
 from pandas.api.types import (
     is_bool_dtype,
@@ -91,10 +94,8 @@ def analyze_categorical_numeric(
     _validate_categorical_column(df, category_column)
     _validate_numeric_column(df, metric_column)
 
-    # Work on a copy to protect the original dataset.
     working_df = df[[category_column, metric_column]].copy()
 
-    # Convert metric values and identify finite observations.
     numeric_values = pd.to_numeric(
         working_df[metric_column],
         errors="coerce",
@@ -133,9 +134,10 @@ def analyze_categorical_numeric(
             ),
         }
 
-    valid_df[metric_column] = numeric_values.loc[valid_mask].astype(float)
+    valid_df[metric_column] = (
+        numeric_values.loc[valid_mask].astype(float)
+    )
 
-    # Aggregate metrics for each category.
     grouped = valid_df.groupby(
         category_column,
         sort=False,
@@ -153,7 +155,6 @@ def analyze_categorical_numeric(
             "max": float(values.max()),
         }
 
-    # Identify the categories with the highest and lowest means.
     highest_mean_category = max(
         groups,
         key=lambda category: groups[category]["mean"],
@@ -198,14 +199,11 @@ def analyze_categorical_relationship(
     _validate_columns(df, column1, column2)
 
     if column1 == column2:
-        raise ValueError(
-            "Both columns must be different."
-        )
+        raise ValueError("Both columns must be different.")
 
     _validate_categorical_column(df, column1)
     _validate_categorical_column(df, column2)
 
-    # Create a working copy and remove missing observations.
     working_df = df[[column1, column2]].dropna().copy()
 
     total_observations = len(working_df)
@@ -216,7 +214,6 @@ def analyze_categorical_relationship(
             "No valid observations available for analysis."
         )
 
-    # Create the contingency table.
     contingency_table = pd.crosstab(
         working_df[column1],
         working_df[column2],
@@ -224,16 +221,12 @@ def analyze_categorical_relationship(
 
     rows, columns = contingency_table.shape
 
-    # A valid independence test requires at least
-    # two categories in each variable.
     if rows < 2 or columns < 2:
         raise ValueError(
             "Both categorical columns must contain "
             "at least two observed categories."
         )
 
-    # Perform Pearson's Chi-square test without
-    # Yates' continuity correction.
     chi2, p_value, degrees_of_freedom, expected = (
         chi2_contingency(
             contingency_table,
@@ -241,7 +234,6 @@ def analyze_categorical_relationship(
         )
     )
 
-    # Calculate Cramér's V.
     denominator = total_observations * min(
         rows - 1,
         columns - 1,
@@ -249,7 +241,6 @@ def analyze_categorical_relationship(
 
     cramers_v = np.sqrt(chi2 / denominator)
 
-    # Identify small expected frequencies.
     expected_below_5 = int((expected < 5).sum())
     expected_total = expected.size
 
@@ -270,7 +261,6 @@ def analyze_categorical_relationship(
             "because expected cell frequencies are small."
         )
 
-    # Return category counts and statistical findings.
     return {
         "column1": column1,
         "column2": column2,
@@ -319,7 +309,6 @@ def analyze_categorical_relationship(
     }
 
 
-
 def discover_relationships(
     df,
     max_categories=20,
@@ -331,8 +320,6 @@ def discover_relationships(
     Analyzes numerical-numerical, categorical-numerical,
     and categorical-categorical relationships.
     """
-    from itertools import combinations
-
     from data_engine.analyzer import correlation_analysis
 
     _validate_dataframe(df)
@@ -360,7 +347,6 @@ def discover_relationships(
     categorical_columns = []
     skipped_columns = []
 
-    # Identify eligible columns.
     for column in df.columns:
         dtype = df[column].dtype
 
@@ -416,9 +402,9 @@ def discover_relationships(
             method="pearson",
         )
 
-        # correlation_analysis returns a DataFrame directly.
         pearson_value = pearson_matrix.loc[
-            column1, column2
+            column1,
+            column2,
         ]
 
         spearman_value = (
@@ -427,7 +413,6 @@ def discover_relationships(
             .iloc[0, 1]
         )
 
-        # Skip undefined correlations, including constant columns.
         if pd.isna(pearson_value) or pd.isna(spearman_value):
             continue
 
@@ -437,12 +422,21 @@ def discover_relationships(
         ):
             continue
 
+        pair_data = df[[column1, column2]].to_numpy(
+            dtype="float64",
+            na_value=np.nan,
+        )
+
+        valid_pairs = np.isfinite(pair_data).all(axis=1)
+        total_observations = int(valid_pairs.sum())
+
         numerical_relationships.append({
             "column1": column1,
             "column2": column2,
             "relationship_type": "numerical_numerical",
             "pearson_correlation": float(pearson_value),
             "spearman_correlation": float(spearman_value),
+            "total_observations": total_observations,
         })
 
     # 2. Categorical-numerical relationships.
@@ -555,10 +549,7 @@ def generate_relationship_insights(
         else:
             strength_label = "weak"
 
-        if pearson > 0:
-            direction = "positive"
-        else:
-            direction = "negative"
+        direction = "positive" if pearson > 0 else "negative"
 
         insights.append({
             "relationship_type": "numerical_numerical",
@@ -574,6 +565,7 @@ def generate_relationship_insights(
                 "spearman_correlation": spearman,
                 "correlation_strength": strength_label,
                 "correlation_direction": direction,
+                "total_observations": relationship["total_observations"],
             },
             "caution": (
                 "Correlation does not establish causation. "
@@ -641,7 +633,6 @@ def generate_relationship_insights(
         column1 = relationship["column1"]
         column2 = relationship["column2"]
 
-        # Skip relationships where statistical analysis failed.
         if "p_value" not in relationship:
             warnings.append({
                 "relationship": f"{column1} and {column2}",
@@ -654,20 +645,39 @@ def generate_relationship_insights(
 
         p_value = relationship["p_value"]
         cramers_v = relationship["cramers_v"]
+        total_observations = relationship["total_observations"]
 
         if relationship["association_detected"]:
             description = (
                 f"Statistical evidence of an association was detected "
                 f"between {column1} and {column2} "
-                f"(p = {p_value:.4f}). Cramér's V is "
-                f"{cramers_v:.3f}."
+                f"(p = {p_value:.4f}). "
+                f"The observed association strength, measured by "
+                f"Cramér's V, is {cramers_v:.3f}."
             )
         else:
             description = (
                 f"Insufficient statistical evidence of an association "
                 f"was found between {column1} and {column2} "
-                f"(p = {p_value:.4f}). Cramér's V is "
-                f"{cramers_v:.3f}."
+                f"(p = {p_value:.4f}). "
+                f"The observed association strength, measured by "
+                f"Cramér's V, is {cramers_v:.3f}."
+            )
+
+        # Cramér's V can be unstable with small samples or
+        # sparse expected cell frequencies.
+        if (
+            total_observations < 10
+            or relationship.get(
+                "small_expected_frequency_warning",
+                False,
+            )
+        ):
+            description += (
+                " However, the estimated association strength should "
+                "be interpreted cautiously because the sample size "
+                "is small or expected cell frequencies are sparse. "
+                "The observed Cramér's V may be unstable."
             )
 
         insights.append({
@@ -686,9 +696,7 @@ def generate_relationship_insights(
                 "association_detected": (
                     relationship["association_detected"]
                 ),
-                "total_observations": (
-                    relationship["total_observations"]
-                ),
+                "total_observations": total_observations,
             },
             "caution": (
                 "An association does not establish causation. "
